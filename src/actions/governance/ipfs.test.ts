@@ -72,6 +72,47 @@ describe("fetchIpfsContent", () => {
     expect(second).toBe("# Hello world");
     expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
   });
+
+  test("concurrent calls for the same hash share one request", async () => {
+    let release: (value: { data: string }) => void = () => {};
+    mockedAxiosGet.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+
+    const { fetchIpfsContent } = await importIpfsModule();
+    const pending = [
+      fetchIpfsContent(HASH),
+      fetchIpfsContent(HASH),
+      fetchIpfsContent(HASH),
+    ];
+    release({ data: "# Shared" });
+
+    await expect(Promise.all(pending)).resolves.toEqual([
+      "# Shared",
+      "# Shared",
+      "# Shared",
+    ]);
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed fetch is not cached — the next call retries", async () => {
+    mockedAxiosGet
+      .mockRejectedValueOnce(new Error("gateway down"))
+      .mockResolvedValueOnce({ data: "# Back up" });
+
+    const { fetchIpfsContent } = await importIpfsModule();
+    const failures = await Promise.allSettled([
+      fetchIpfsContent(HASH),
+      fetchIpfsContent(HASH),
+    ]);
+
+    expect(failures.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
+    await expect(fetchIpfsContent(HASH)).resolves.toBe("# Back up");
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("resolveIpfsDescriptions", () => {
@@ -108,6 +149,34 @@ describe("resolveIpfsDescriptions", () => {
     expect(ipfsProposal.description).toBe("# Resolved markdown");
     expect(plainProposal.description).toBe("# Already inlined");
     expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
+  });
+
+  test("fetches each unique CID once when proposals share it", async () => {
+    const OTHER_HASH =
+      "bafkreiabyqbacmhjoozdmegnlht6acm25m5oimxuabdhz62tkwbbrjzuqe";
+    mockedAxiosGet.mockImplementation(async (url: string) => ({
+      data: url.endsWith(OTHER_HASH) ? "# Other" : "# Shared",
+    }));
+
+    const proposals = [
+      buildProposal(`ipfs://${HASH}`),
+      buildProposal(`ipfs://${OTHER_HASH}`),
+      buildProposal(`ipfs://${HASH}`),
+      buildProposal(`ipfs://${HASH}`),
+      buildProposal(`ipfs://${OTHER_HASH}`),
+    ];
+
+    const { resolveIpfsDescriptions } = await importIpfsModule();
+    await resolveIpfsDescriptions(proposals, ENV_NOOP);
+
+    expect(proposals.map((p) => p.description)).toEqual([
+      "# Shared",
+      "# Other",
+      "# Shared",
+      "# Shared",
+      "# Other",
+    ]);
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(2);
   });
 
   test("leaves the ipfs:// URI in place when the fetch fails and does not reject", async () => {
