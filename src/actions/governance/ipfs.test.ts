@@ -75,6 +75,9 @@ describe("fetchIpfsContent", () => {
 
   test("concurrent calls for the same hash share one request", async () => {
     let release: (value: { data: string }) => void = () => {};
+    // Default for any extra call, so a missing dedupe fails on the call count
+    // below rather than on an undefined response.
+    mockedAxiosGet.mockResolvedValue({ data: "# Shared" });
     mockedAxiosGet.mockReturnValueOnce(
       new Promise((resolve) => {
         release = resolve;
@@ -108,8 +111,8 @@ describe("fetchIpfsContent", () => {
       fetchIpfsContent(HASH),
     ]);
 
-    expect(failures.map((r) => r.status)).toEqual(["rejected", "rejected"]);
     expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
+    expect(failures.map((r) => r.status)).toEqual(["rejected", "rejected"]);
     await expect(fetchIpfsContent(HASH)).resolves.toBe("# Back up");
     expect(mockedAxiosGet).toHaveBeenCalledTimes(2);
   });
