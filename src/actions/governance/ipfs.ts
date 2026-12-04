@@ -60,34 +60,45 @@ export const fetchIpfsContent = (hash: string): Promise<string> => {
 /**
  * For every proposal whose `description` is an `ipfs://` URI, fetch the
  * underlying markdown from Pinata and replace `description` in place. All
- * fetches run in parallel.
+ * fetches run in parallel, one per unique CID.
  *
  * Failures are logged via console.warn AND surfaced through
  * `env.onError` (matching the convention used by `getProposalsOnChainData` /
- * `readCrossChainQuorums`), then swallowed per-proposal: the `ipfs://` URI
- * is left untouched so consumers can detect (e.g. via
- * `description.startsWith("ipfs://")`) and render a fallback. The bulk call
- * never rejects, so a single bad pin doesn't kill `getProposals()` for
- * everyone.
+ * `readCrossChainQuorums`), once per failed CID with the affected
+ * proposalIds in `items`, then swallowed: the `ipfs://` URI is left untouched
+ * so consumers can detect (e.g. via `description.startsWith("ipfs://")`) and
+ * render a fallback. The bulk call never rejects, so a single bad pin doesn't
+ * kill `getProposals()` for everyone.
  */
 export const resolveIpfsDescriptions = async (
   proposals: ApiProposal[],
   env: Environment,
 ): Promise<void> => {
+  const proposalsByHash = new Map<string, ApiProposal[]>();
+  for (const proposal of proposals) {
+    const hash = parseIpfsHash(proposal.description);
+    if (!hash) continue;
+    const sharing = proposalsByHash.get(hash);
+    if (sharing) sharing.push(proposal);
+    else proposalsByHash.set(hash, [proposal]);
+  }
+
   await Promise.all(
-    proposals.map(async (proposal) => {
-      const hash = parseIpfsHash(proposal.description);
-      if (!hash) return;
+    [...proposalsByHash].map(async ([hash, sharing]) => {
       try {
-        proposal.description = await fetchIpfsContent(hash);
+        const description = await fetchIpfsContent(hash);
+        for (const proposal of sharing) proposal.description = description;
       } catch (error) {
+        // One request failed, so one report, however many proposals share it.
+        const proposalIds = sharing.map(({ proposalId }) => String(proposalId));
         console.warn(
-          `[resolveIpfsDescriptions] failed to fetch hash=${hash}:`,
+          `[resolveIpfsDescriptions] failed to fetch hash=${hash} (proposals ${proposalIds.join(", ")}):`,
           error,
         );
         env.onError?.(error, {
           source: "governance-ipfs-description",
-          chainId: proposal.chainId,
+          chainId: sharing[0]!.chainId,
+          items: proposalIds,
         });
       }
     }),
