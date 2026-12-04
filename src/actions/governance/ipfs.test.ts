@@ -72,6 +72,50 @@ describe("fetchIpfsContent", () => {
     expect(second).toBe("# Hello world");
     expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
   });
+
+  test("concurrent calls for the same hash share one request", async () => {
+    let release: (value: { data: string }) => void = () => {};
+    // Default for any extra call, so a missing dedupe fails on the call count
+    // below rather than on an undefined response.
+    mockedAxiosGet.mockResolvedValue({ data: "# Shared" });
+    mockedAxiosGet.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+
+    const { fetchIpfsContent } = await importIpfsModule();
+    const pending = [
+      fetchIpfsContent(HASH),
+      fetchIpfsContent(HASH),
+      fetchIpfsContent(HASH),
+    ];
+    release({ data: "# Shared" });
+
+    await expect(Promise.all(pending)).resolves.toEqual([
+      "# Shared",
+      "# Shared",
+      "# Shared",
+    ]);
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed fetch is not cached — the next call retries", async () => {
+    mockedAxiosGet
+      .mockRejectedValueOnce(new Error("gateway down"))
+      .mockResolvedValueOnce({ data: "# Back up" });
+
+    const { fetchIpfsContent } = await importIpfsModule();
+    const failures = await Promise.allSettled([
+      fetchIpfsContent(HASH),
+      fetchIpfsContent(HASH),
+    ]);
+
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
+    expect(failures.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    await expect(fetchIpfsContent(HASH)).resolves.toBe("# Back up");
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("resolveIpfsDescriptions", () => {
@@ -110,6 +154,34 @@ describe("resolveIpfsDescriptions", () => {
     expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
   });
 
+  test("fetches each unique CID once when proposals share it", async () => {
+    const OTHER_HASH =
+      "bafkreiabyqbacmhjoozdmegnlht6acm25m5oimxuabdhz62tkwbbrjzuqe";
+    mockedAxiosGet.mockImplementation(async (url: string) => ({
+      data: url.endsWith(OTHER_HASH) ? "# Other" : "# Shared",
+    }));
+
+    const proposals = [
+      buildProposal(`ipfs://${HASH}`),
+      buildProposal(`ipfs://${OTHER_HASH}`),
+      buildProposal(`ipfs://${HASH}`),
+      buildProposal(`ipfs://${HASH}`),
+      buildProposal(`ipfs://${OTHER_HASH}`),
+    ];
+
+    const { resolveIpfsDescriptions } = await importIpfsModule();
+    await resolveIpfsDescriptions(proposals, ENV_NOOP);
+
+    expect(proposals.map((p) => p.description)).toEqual([
+      "# Shared",
+      "# Other",
+      "# Shared",
+      "# Shared",
+      "# Other",
+    ]);
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(2);
+  });
+
   test("leaves the ipfs:// URI in place when the fetch fails and does not reject", async () => {
     mockedAxiosGet.mockRejectedValueOnce(new Error("gateway down"));
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -127,7 +199,51 @@ describe("resolveIpfsDescriptions", () => {
     expect(onError).toHaveBeenCalledWith(expect.any(Error), {
       source: "governance-ipfs-description",
       chainId: proposal.chainId,
+      items: [String(proposal.proposalId)],
     });
+
+    warnSpy.mockRestore();
+  });
+
+  test("reports a failed fetch once per CID, not once per proposal sharing it", async () => {
+    const OTHER_HASH =
+      "bafkreiabyqbacmhjoozdmegnlht6acm25m5oimxuabdhz62tkwbbrjzuqe";
+    mockedAxiosGet.mockRejectedValue(new Error("gateway down"));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const onError = vi.fn();
+    const env = { chainId: 1284, onError } as unknown as Environment;
+
+    const proposals = [
+      { ...buildProposal(`ipfs://${HASH}`), proposalId: 11 },
+      { ...buildProposal(`ipfs://${OTHER_HASH}`), proposalId: 12 },
+      { ...buildProposal(`ipfs://${HASH}`), proposalId: 13 },
+      { ...buildProposal(`ipfs://${HASH}`), proposalId: 14 },
+    ];
+
+    const { resolveIpfsDescriptions } = await importIpfsModule();
+    await expect(
+      resolveIpfsDescriptions(proposals, env),
+    ).resolves.toBeUndefined();
+
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), {
+      source: "governance-ipfs-description",
+      chainId: 1,
+      items: ["11", "13", "14"],
+    });
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), {
+      source: "governance-ipfs-description",
+      chainId: 1,
+      items: ["12"],
+    });
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(proposals.map((p) => p.description)).toEqual([
+      `ipfs://${HASH}`,
+      `ipfs://${OTHER_HASH}`,
+      `ipfs://${HASH}`,
+      `ipfs://${HASH}`,
+    ]);
 
     warnSpy.mockRestore();
   });
