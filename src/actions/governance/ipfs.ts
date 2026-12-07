@@ -64,8 +64,9 @@ export const fetchIpfsContent = (hash: string): Promise<string> => {
  *
  * Failures are logged via console.warn AND surfaced through
  * `env.onError` (matching the convention used by `getProposalsOnChainData` /
- * `readCrossChainQuorums`), once per failed CID with the affected
- * proposalIds in `items`, then swallowed: the `ipfs://` URI is left untouched
+ * `readCrossChainQuorums`): one warning per failed CID, and one `onError` per
+ * chain among the proposals sharing it, with that chain's proposalIds in
+ * `items` (ids can repeat across chains). Then swallowed: the `ipfs://` URI is left untouched
  * so consumers can detect (e.g. via `description.startsWith("ipfs://")`) and
  * render a fallback. The bulk call never rejects, so a single bad pin doesn't
  * kill `getProposals()` for everyone.
@@ -89,17 +90,28 @@ export const resolveIpfsDescriptions = async (
         const description = await fetchIpfsContent(hash);
         for (const proposal of sharing) proposal.description = description;
       } catch (error) {
-        // One request failed, so one report, however many proposals share it.
-        const proposalIds = sharing.map(({ proposalId }) => String(proposalId));
+        // One request failed: one warning, however many proposals share it, and
+        // one report per chain, so each report names its chain's proposals.
+        const proposalIdsByChain = new Map<number, string[]>();
+        for (const { chainId, proposalId } of sharing) {
+          const ids = proposalIdsByChain.get(chainId);
+          if (ids) ids.push(String(proposalId));
+          else proposalIdsByChain.set(chainId, [String(proposalId)]);
+        }
+        const affected = [...proposalIdsByChain]
+          .map(([chainId, ids]) => `${chainId}:${ids.join(",")}`)
+          .join(" ");
         console.warn(
-          `[resolveIpfsDescriptions] failed to fetch hash=${hash} (proposals ${proposalIds.join(", ")}):`,
+          `[resolveIpfsDescriptions] failed to fetch hash=${hash} (proposals by chain ${affected}):`,
           error,
         );
-        env.onError?.(error, {
-          source: "governance-ipfs-description",
-          chainId: sharing[0]!.chainId,
-          items: proposalIds,
-        });
+        for (const [chainId, proposalIds] of proposalIdsByChain) {
+          env.onError?.(error, {
+            source: "governance-ipfs-description",
+            chainId,
+            items: proposalIds,
+          });
+        }
       }
     }),
   );

@@ -248,6 +248,39 @@ describe("resolveIpfsDescriptions", () => {
     warnSpy.mockRestore();
   });
 
+  test("reports a CID shared across chains once per chain, with that chain's ids", async () => {
+    mockedAxiosGet.mockRejectedValue(new Error("gateway down"));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const onError = vi.fn();
+    const env = { chainId: 1284, onError } as unknown as Environment;
+
+    // The same id on two chains, both pointing at one CID.
+    const proposals = [
+      { ...buildProposal(`ipfs://${HASH}`), chainId: 8453, proposalId: 7 },
+      { ...buildProposal(`ipfs://${HASH}`), chainId: 10, proposalId: 7 },
+      { ...buildProposal(`ipfs://${HASH}`), chainId: 8453, proposalId: 9 },
+    ];
+
+    const { resolveIpfsDescriptions } = await importIpfsModule();
+    await resolveIpfsDescriptions(proposals, env);
+
+    expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), {
+      source: "governance-ipfs-description",
+      chainId: 8453,
+      items: ["7", "9"],
+    });
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), {
+      source: "governance-ipfs-description",
+      chainId: 10,
+      items: ["7"],
+    });
+
+    warnSpy.mockRestore();
+  });
+
   test.each([
     ["object", { foo: "bar" }],
     ["null", null],
