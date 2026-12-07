@@ -32,7 +32,7 @@ export const parseIpfsHash = (uri: string | undefined): string | null => {
  * `responseType: "text"` disables axios's default JSON auto-parse so we keep
  * the markdown body verbatim. We additionally reject non-string responses so
  * an HTML error page or JSON payload doesn't poison the cache as
- * `"[object Object]"` — the caller's per-proposal catch keeps the `ipfs://`
+ * `"[object Object]"` — the caller's per-CID catch keeps the `ipfs://`
  * URI in place when that happens.
  */
 export const fetchIpfsContent = (hash: string): Promise<string> => {
