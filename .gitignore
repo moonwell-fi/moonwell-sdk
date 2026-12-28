@@ -33,3 +33,7 @@ vectors/**/*.json
 site/dist
 .vercel
 vocs.config.tsx.timestamp*
+
+# Claude Code, per person
+.claude/settings.local.json
+.claude/worktrees
