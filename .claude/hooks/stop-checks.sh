@@ -2,7 +2,8 @@
 # Stop hook: Claude doesn't finish a turn while Biome or the typecheck fails on this branch's changes
 # (committed or not). Tests, the build and the quality gate stay for before the push and CI.
 #
-# - Only runs when a TypeScript file changed, and not again until something changes.
+# - Only runs when a TypeScript or JSON file changed (a deleted one counts: something may still
+#   import it), and not again until something changes.
 # - Blocks once per turn (`stop_hook_active`), so a failure Claude can't fix never loops.
 # - Skips the typecheck when the checkout can't run it: no node_modules, or no `next-env.d.ts`
 #   (Next generates it on `dev` or `build`; without it every image import is an error).
@@ -17,20 +18,30 @@ bin=node_modules/.bin
 default="$(git rev-parse --verify -q origin/HEAD)" || exit 0
 base="$(git merge-base HEAD "$default")" || exit 0
 
-files=()
+# Biome gets the TypeScript files that still exist. Agent and editor settings (dot folders) don't count.
+changed=false files=() present=()
 while IFS= read -r file; do
-  [[ -f "$file" ]] && files+=("$file")
-done < <({ git diff --name-only "$base"; git ls-files --others --exclude-standard; } | grep -E '\.(ts|tsx|mts)$' | sort -u)
-((${#files[@]})) || exit 0
+  changed=true
+  [[ -f "$file" ]] || continue
+  present+=("$file")
+  [[ "$file" == *.json ]] || files+=("$file")
+done < <({ git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard; } | grep -E '\.(ts|tsx|mts|json)$' | grep -v '^\.' | sort -u)
+$changed || exit 0
 
+typecheck=true
+compgen -G 'next.config.*' >/dev/null && [[ ! -f next-env.d.ts ]] && typecheck=false
+
+# `typecheck` is part of the state, so a pass without it doesn't count once it can run.
 stamp="$(git rev-parse --git-dir)/stop-checks-passed"
-state="$({ echo "$base"; git diff "$base"; cat "${files[@]}"; } | shasum)"
+state="$({ echo "$base $typecheck"; git diff "$base"; cat /dev/null ${present[@]+"${present[@]}"}; } | shasum)"
 [[ "$(cat "$stamp" 2>/dev/null)" == "$state" ]] && exit 0
 
 failures=""
-output="$($bin/biome check --diagnostic-level=error --no-errors-on-unmatched "${files[@]}" 2>&1)" ||
-  failures+="Biome:"$'\n'"$(tail -40 <<<"$output")"$'\n\n'
-if ! compgen -G 'next.config.*' >/dev/null || [[ -f next-env.d.ts ]]; then
+if ((${#files[@]})); then
+  output="$($bin/biome check --diagnostic-level=error --no-errors-on-unmatched "${files[@]}" 2>&1)" ||
+    failures+="Biome:"$'\n'"$(tail -40 <<<"$output")"$'\n\n'
+fi
+if $typecheck; then
   output="$($bin/tsc --noEmit 2>&1)" || failures+="Typecheck:"$'\n'"$(head -30 <<<"$output")"$'\n'
 fi
 

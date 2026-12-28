@@ -12,7 +12,7 @@ Stack: TypeScript, vitest (v8 coverage), biome (lint + format), sherif (monorepo
 - Lower `quality-gate/baseline.json` to get a green run.
 - Publish the package: releases go out from the Changesets workflow.
 
-`.claude/settings.json` blocks the common forms of these in Claude Code. The rule holds for every agent and every form.
+`.claude/settings.json` blocks the common forms of these in Claude Code. It can't see the current branch, so a bare `git push` from the default branch is stopped only by GitHub's branch protection. The rule holds for every agent and every form.
 
 ## Git
 
