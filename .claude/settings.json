@@ -1,0 +1,60 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(//**/.env)",
+      "Read(//**/.env.local)",
+      "Read(//**/.env.*.local)",
+      "Read(//**/.env.production)",
+      "Read(//**/*.pem)",
+      "Read(//**/*.key)",
+      "Bash(git push --force*)",
+      "Bash(git push * --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
+      "Bash(git push * main)",
+      "Bash(git push * master)",
+      "Bash(git push *:main*)",
+      "Bash(git push *:master*)",
+      "Bash(git push *:refs/heads/main*)",
+      "Bash(git push *:refs/heads/master*)",
+      "Bash(git -C * push * --force*)",
+      "Bash(git -C * push * main)",
+      "Bash(git -C * push * master)",
+      "Bash(gh pr merge*)",
+      "Bash(gh api *pulls/*/merge*)",
+      "Bash(npm publish*)",
+      "Bash(pnpm publish*)",
+      "Bash(pnpm * publish*)",
+      "Bash(pnpm changeset:publish*)",
+      "Bash(pnpm run changeset:publish*)",
+      "Bash(*changeset publish*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pr-description-sync.sh",
+            "statusMessage": "Checking PR status..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-checks.sh",
+            "timeout": 120,
+            "statusMessage": "Checking types and lint..."
+          }
+        ]
+      }
+    ]
+  }
+}
