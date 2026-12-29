@@ -1,5 +1,13 @@
 # @moonwell-fi/moonwell-sdk
 
+## 0.25.3
+
+### Patch Changes
+
+- [#352](https://github.com/moonwell-fi/moonwell-sdk/pull/352) [`f90517a7658c3c93944cbd09c50d3b7af23dd0bd`](https://github.com/moonwell-fi/moonwell-sdk/commit/f90517a7658c3c93944cbd09c50d3b7af23dd0bd) Thanks [@james-saint](https://github.com/james-saint)! - Raise the `axios` dependency to `^1.22.0` to pick up the fixes for GHSA-6746-99mh-37fc (high, fixed in 1.21.0) and the moderate `allowAbsoluteUrls` bypass (fixed in 1.22.0).
+
+- [#346](https://github.com/moonwell-fi/moonwell-sdk/pull/346) [`9c6a99da7445bfe29fb4149b6ccc8170968204f7`](https://github.com/moonwell-fi/moonwell-sdk/commit/9c6a99da7445bfe29fb4149b6ccc8170968204f7) Thanks [@bprofiro](https://github.com/bprofiro)! - Fetch each governance proposal description from IPFS once per CID. `getProposals` resolves `ipfs://` descriptions in parallel, and proposals that share a CID each started their own gateway request because the cache only filled after a fetch finished. The cache now holds the in-flight request, so concurrent lookups of the same CID share it: one request per unique CID instead of one per proposal. A failed fetch is dropped from the cache so the next call retries, and unresolved descriptions still keep their `ipfs://` URI. A failed CID is reported once through `console.warn` instead of once per proposal, and through `onError` once per chain among the proposals that share it, with that chain's proposal ids in `items`.
+
 ## 0.25.2
 
 ### Patch Changes
